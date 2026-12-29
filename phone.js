@@ -451,7 +451,8 @@ function openCamera(){
   <img alt="Captured photo">
   <div class="proofActions"><button class="closeProof">Exit</button><button class="discard">Delete</button><button class="share">Save</button><button class="redo">Redo</button></div>
   <a hidden download></a>
- </div>`
+ </div>
+ <div class="curtains" aria-hidden="true"></div>`
  stage.replaceChildren(panel)
  const find=s=>panel.querySelector(s),video=find('video'),camera=new SnapStream(video)
  const note=find('.snapNotice'),retry=find('.retry'),proof=find('.proof'),save=find('.share'),link=find('a')
@@ -484,19 +485,26 @@ function openCamera(){
  document.addEventListener('visibilitychange',visibility)
  document.addEventListener('keydown',keys)
  function show(text,again=false){
+  panel.classList.remove('loading')
   note.hidden=false;note.querySelector('span').textContent=text;retry.hidden=!again
  }
  function scale(){
   video.style.transform='scale('+zoom+')'
   find('.zoom').textContent=zoom+'×'
  }
- async function start(){
+ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+ async function start(initial=false){
   const id=++session
   ready=false;busy=false;proof.hidden=true;panel.classList.remove('live','reviewing')
   show('Opening camera…');scale();find('.reticle').hidden=true
+  panel.classList.add('loading')
   try{
-   const result=await camera.start(facing)
+   // Start permission and stream acquisition in the original tap.
+   const [result]=await Promise.all([camera.start(facing),delay(initial?550:0)])
    if(closed||session!==id)return
+   const track=camera.stream.getVideoTracks()[0]
+   if(track.readyState==='ended'||track.muted){camera.stop();throw Error('Camera interrupted. Try again.')}
+   panel.classList.remove('loading')
    facing=result;ready=true;note.hidden=true;panel.classList.add('live')
    camera.stream.getVideoTracks()[0].onended=()=>{
     if(!closed&&id===session&&ready){ready=false;camera.stop();panel.classList.remove('live');show('Camera interrupted',true)}
@@ -538,19 +546,24 @@ function openCamera(){
   if(!ready||busy)return
   busy=true;unlock()
   try{
-   const shot=camera.capture(zoom)
-   video.pause()
+   ready=false
    panel.classList.add('exposing')
+   play('shutter')
+   const reopen=delay(100+1270)
+   video.pause()
+   const shot=camera.capture(zoom)
    const blob=await shot
    if(closed)return
-   ready=false
    photo=new File([blob],'Snapmatic-'+Date.now()+'.jpg',{type:'image/jpeg'})
    url=URL.createObjectURL(photo);link.href=url;link.download=photo.name
    const still=find('img')
    still.src=url
-   await still.decode()
+   await Promise.all([still.decode(),delay(115)])
    if(closed)return
-   camera.stop();panel.classList.remove('live');panel.classList.add('reviewing')
+   camera.stop()
+   await reopen
+   if(closed)return
+   panel.classList.remove('live');panel.classList.add('reviewing')
    proof.hidden=false
    let counted=false
    function record(){
@@ -569,11 +582,13 @@ function openCamera(){
     }
     record();play('select')
    }
+   panel.classList.add('reopening')
+   await delay(100)
   }catch(err){
    if(!closed){ready=false;camera.stop();release();panel.classList.remove('live','reviewing');show(err.message,true)}
-  }finally{busy=false;panel.classList.remove('exposing')}
+  }finally{busy=false;panel.classList.remove('exposing','reopening')}
  }
  find('.discard').onclick=()=>{play('back');zoom=1;release();start()}
  find('.redo').onclick=()=>{play('move');release();start()}
- start()
+ start(true)
 }
