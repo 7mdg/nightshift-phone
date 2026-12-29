@@ -448,11 +448,11 @@ function openCamera(){
   <button class="flip">Flip</button>
  </div>
  <div class="proof" hidden>
-  <div class="print"><img alt="Captured photo"></div>
-  <div class="proofActions"><button class="closeProof">Exit</button><button class="discard">Delete</button><button class="share">Save to Gallery</button><a download>Download</a></div>
+  <img alt="Captured photo">
+  <div class="proofActions"><button class="closeProof">Exit</button><button class="discard">Delete</button><button class="share">Save</button><button class="redo">Redo</button></div>
+  <a hidden download></a>
  </div>`
- document.body.append(panel)
- document.querySelector('main').inert=true
+ stage.replaceChildren(panel)
  const find=s=>panel.querySelector(s),video=find('video'),camera=new SnapStream(video)
  const note=find('.snapNotice'),retry=find('.retry'),proof=find('.proof'),save=find('.share'),link=find('a')
  let facing='environment',zoom=1,ready=false,photo,url,busy=false,closed=false,focusTimer,helpTimer,session=0
@@ -470,7 +470,7 @@ function openCamera(){
   window.removeEventListener('pagehide',leave)
   document.removeEventListener('visibilitychange',visibility)
   document.removeEventListener('keydown',keys)
-  document.querySelector('main').inert=false
+  
   panel.remove();go('Home');play('back')
  }
  function visibility(){
@@ -522,61 +522,58 @@ function openCamera(){
  }
  video.onclick=e=>{
   if(!ready||busy)return
-  const mark=find('.reticle')
-  mark.hidden=false;mark.style.left=e.clientX+'px';mark.style.top=e.clientY+'px'
+  const mark=find('.reticle'),bounds=panel.getBoundingClientRect()
+  const px=e.clientX-bounds.left,py=e.clientY-bounds.top
+  mark.hidden=false;mark.style.left=px+'px';mark.style.top=py+'px'
   clearTimeout(focusTimer);focusTimer=setTimeout(()=>mark.hidden=true,800)
   const track=camera.stream.getVideoTracks()[0]
   if(track.getCapabilities?.().pointsOfInterest){
    const ratio=Math.max(video.clientWidth/video.videoWidth,video.clientHeight/video.videoHeight)*zoom
-   const x=.5+(e.clientX-video.clientWidth/2)/(video.videoWidth*ratio)*(facing==='user'?-1:1)
-   const y=.5+(e.clientY-video.clientHeight/2)/(video.videoHeight*ratio)
+   const x=.5+(px-video.clientWidth/2)/(video.videoWidth*ratio)*(facing==='user'?-1:1)
+   const y=.5+(py-video.clientHeight/2)/(video.videoHeight*ratio)
    track.applyConstraints({advanced:[{pointsOfInterest:[{x,y}]}]}).catch(()=>{})
   }
- }
- function shutterSound(){
-  if(!audio||!data.sound)return
-  const length=Math.floor(audio.sampleRate*.22),b=audio.createBuffer(1,length,audio.sampleRate),d=b.getChannelData(0)
-  let last=0
-  for(let i=0;i<length;i++){
-   const t=i/audio.sampleRate,n=Math.random()*2-1
-   const snap=Math.exp(-100*t)+(t>.085?.8*Math.exp(-62*(t-.085)):0)
-   d[i]=snap*(.31*(n-last)+.19*Math.sin(2*Math.PI*960*t))+.1*n*Math.exp(-20*t)
-   last=n
-  }
-  const src=audio.createBufferSource();src.buffer=b;src.connect(bus);src.start()
  }
  find('.shoot').onclick=async()=>{
   if(!ready||busy)return
   busy=true;unlock()
   try{
    const shot=camera.capture(zoom)
-   shutterSound()
-   panel.animate([{opacity:1},{opacity:.02,offset:.25},{opacity:1}],{duration:225})
+   video.pause()
+   panel.classList.add('exposing')
    const blob=await shot
    if(closed)return
-   ready=false;camera.stop();panel.classList.remove('live');panel.classList.add('reviewing')
+   ready=false
    photo=new File([blob],'Snapmatic-'+Date.now()+'.jpg',{type:'image/jpeg'})
    url=URL.createObjectURL(photo);link.href=url;link.download=photo.name
-   find('img').src=url;proof.hidden=false
-   proof.style.setProperty('--shot','url("'+url+'")')
-   save.hidden=!navigator.canShare?.({files:[photo]})
+   const still=find('img')
+   still.src=url
+   await still.decode()
+   if(closed)return
+   camera.stop();panel.classList.remove('live');panel.classList.add('reviewing')
+   proof.hidden=false
    let counted=false
    function record(){
     if(counted)return
     counted=true;count=count%96+1;counter()
-    find('.discard').textContent='Retake'
+    
     try{localStorage.snapCount=count}catch{}
    }
-   link.onclick=()=>{record();play('select')}
    save.onclick=async()=>{
-    try{await navigator.share({files:[photo]});record();play('select')}
-    catch(err){if(err.name!=='AbortError')save.hidden=true}
+    try{
+     if(navigator.canShare?.({files:[photo]}))await navigator.share({files:[photo]})
+     else link.click()
+    }catch(err){
+     if(err.name==='AbortError')return
+     link.click()
+    }
+    record();play('select')
    }
-   find('.discard').textContent='Delete'
   }catch(err){
-   if(!closed){ready=false;camera.stop();panel.classList.remove('live');show(err.message,true)}
-  }finally{busy=false}
+   if(!closed){ready=false;camera.stop();release();panel.classList.remove('live','reviewing');show(err.message,true)}
+  }finally{busy=false;panel.classList.remove('exposing')}
  }
- find('.discard').onclick=()=>{play('back');release();start()}
+ find('.discard').onclick=()=>{play('back');zoom=1;release();start()}
+ find('.redo').onclick=()=>{play('move');release();start()}
  start()
 }
